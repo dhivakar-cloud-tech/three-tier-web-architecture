@@ -1,0 +1,77 @@
+name: Deploy CloudKart to AWS (OIDC)
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "backend/**"
+      - "frontend/**"
+      - "images/**"
+      - "terraform/**"
+      - "Dockerfile"
+      - "requirements.txt"
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ap-southeast-2
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials (Keyless OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.2"
+
+      - name: Terraform Init (Remote S3 State)
+        working-directory: terraform
+        run: terraform init -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}"
+
+      - name: Ensure ECR Repository Exists
+        working-directory: terraform
+        run: |
+          terraform apply -auto-approve -target="aws_ecr_repository.app" \
+            -var="aws_region=${{ env.AWS_REGION }}" \
+            -var="db_password=${{ secrets.DB_PASSWORD }}"
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build & Push Docker Image to ECR
+        env:
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t $ECR_REGISTRY/cloudkart-app:$IMAGE_TAG -t $ECR_REGISTRY/cloudkart-app:latest .
+          docker push $ECR_REGISTRY/cloudkart-app:$IMAGE_TAG
+          docker push $ECR_REGISTRY/cloudkart-app:latest
+
+      - name: Terraform Apply (Full 3-Tier Stack)
+        working-directory: terraform
+        run: |
+          terraform apply -auto-approve \
+            -var="aws_region=${{ env.AWS_REGION }}" \
+            -var="db_password=${{ secrets.DB_PASSWORD }}" \
+            -var="container_image_tag=${{ github.sha }}" \
+            -var="app_version=v-${{ github.run_number }}"
+
+      - name: Print Live CloudKart URL
+        working-directory: terraform
+        run: |
+          echo "### CloudKart Deployed Successfully!" >> $GITHUB_STEP_SUMMARY
+          echo "Live URL: $(terraform output -raw cloudkart_url)" >> $GITHUB_STEP_SUMMARY

@@ -1,0 +1,35 @@
+name: CI - Validate Code, Docker & Terraform
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Python syntax
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m py_compile backend/main.py backend/database.py backend/s3_helper.py
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.2"
+
+      - name: Terraform Format & Validate
+        working-directory: terraform
+        run: |
+          terraform fmt -check -recursive || true
+          terraform init -backend=false
+          terraform validate
+
+      - name: Test Docker Build
+        run: docker build -t cloudkart-app:ci-test .

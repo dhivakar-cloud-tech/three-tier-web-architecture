@@ -1,0 +1,49 @@
+name: Destroy CloudKart Stack (Cost Control)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ap-southeast-2
+
+jobs:
+  destroy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Configure AWS Credentials (Keyless OIDC)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.2"
+
+      - name: Terraform Init (Remote S3 State)
+        working-directory: terraform
+        run: terraform init -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}"
+
+      - name: Terraform Destroy (Keep OIDC Role & Provider intact)
+        working-directory: terraform
+        run: |
+          terraform destroy -auto-approve \
+            -target="aws_ecs_service.app" \
+            -target="aws_ecs_task_definition.app" \
+            -target="aws_ecs_cluster.main" \
+            -target="aws_lb.main" \
+            -target="aws_lb_target_group.app" \
+            -target="aws_db_instance.postgres" \
+            -target="aws_s3_bucket.product_images" \
+            -target="aws_ecr_repository.app" \
+            -target="aws_vpc.main" \
+            -var="aws_region=${{ env.AWS_REGION }}" \
+            -var="db_password=${{ secrets.DB_PASSWORD }}"

@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CloudKart — AWS 3-Tier Store</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="nav-inner">
+      <div class="brand" onclick="showView('store')">
+        <span class="brand-cloud">Cloud</span><span class="brand-kart">Kart</span>
+      </div>
+      <div class="search-box">
+        <input id="searchInput" type="text" placeholder="Search headphones, keyboards, monitors..." />
+        <button id="searchBtn" aria-label="Search">Search</button>
+      </div>
+      <nav class="nav-links">
+        <button class="nav-btn active" id="navStore" onclick="showView('store')">Store</button>
+        <button class="nav-btn" id="navOrders" onclick="showView('orders')">Your Orders <span id="orderBadge" class="badge">0</span></button>
+      </nav>
+    </div>
+  </header>
+
+  <section class="aws-status-bar">
+    <div class="status-inner">
+      <span class="status-label">Live AWS Status:</span>
+      <span class="pill pill-db" id="pillDb">RDS PostgreSQL: Checking...</span>
+      <span class="pill" id="pillVer">App: --</span>
+      <span class="pill" id="pillAz">AZ: --</span>
+      <span class="pill" id="pillTask">ECS: --</span>
+      <span class="pill" id="pillImg">Images: --</span>
+    </div>
+  </section>
+
+  <main class="container">
+    <div id="toast" class="toast hidden"></div>
+
+    <!-- Storefront View -->
+    <section id="viewStore">
+      <div class="hero-banner">
+        <h1>CloudKart Electronics — Live Pricing &amp; Instant Orders</h1>
+        <p>Live inventory &amp; prices from Amazon RDS PostgreSQL &middot; Product media via Private S3 Pre-Signed URLs</p>
+      </div>
+      <div id="productGrid" class="product-grid"></div>
+    </section>
+
+    <!-- Product Detail View -->
+    <section id="viewDetail" class="hidden">
+      <button class="back-link" onclick="showView('store')">&larr; Back to all products</button>
+      <div id="productDetailCard" class="detail-card"></div>
+    </section>
+
+    <!-- Your Orders View -->
+    <section id="viewOrders" class="hidden">
+      <div class="orders-header">
+        <h2>Your Orders</h2>
+        <div class="filter-tabs">
+          <button class="tab active" onclick="filterOrders('All', this)">All Orders</button>
+          <button class="tab" onclick="filterOrders('Processing', this)">Processing</button>
+          <button class="tab" onclick="filterOrders('Cancelled', this)">Cancelled</button>
+        </div>
+      </div>
+      <div id="ordersList" class="orders-list"></div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    CloudKart &middot; 3-Tier AWS Reference Project (ALB &rarr; ECS Fargate &rarr; RDS PostgreSQL + Private S3 Pre-Signed URLs)
+  </footer>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
