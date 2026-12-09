@@ -10,3 +10,5 @@ terraform.tfvars
 
 .venv/
 venv/
+
+**/.terraform.lock.hcl

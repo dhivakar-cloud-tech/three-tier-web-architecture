@@ -1,72 +1,74 @@
-# CloudKart — 3-Tier AWS E-Commerce Architecture (ECS Fargate + RDS + Private S3 Pre-Signed URLs)
+# CloudKart — 3-Tier AWS E-Commerce Architecture & Keyless OIDC CI/CD
 
-An Amazon-style 3-tier web application provisioned 100% with **Terraform** on AWS:
-- **Frontend & API:** Amazon-style storefront, product detail view, and orders page served by **Python FastAPI** inside **Docker on Amazon ECS Fargate** (2 Availability Zones behind a Public ALB).
-- **Live Data:** **Amazon RDS PostgreSQL** in isolated private DB subnets (port 5432 open *only* to the ECS Security Group), with credentials injected at runtime via **AWS SSM Parameter Store**.
-- **Product Images:** Stored in a **Private Amazon S3 bucket** (Block Public Access ON) and rendered in the browser via **15-minute S3 Pre-Signed URLs** signed by the ECS Task IAM Role.
+An Amazon-style 3-tier e-commerce web application provisioned **100% with Terraform** on AWS (`ap-southeast-2`) and deployed automatically via **keyless GitHub Actions OIDC** with remote S3 state locking.
+
+![CloudKart 3-Tier AWS Architecture](docs/architecture.png)
 
 ---
 
-## Step 1: Test Locally on Your Laptop ($0 AWS Cost)
+## Architecture Overview
+
+| Tier | AWS / Stack Component | Purpose |
+| :--- | :--- | :--- |
+| **Edge & Routing** | **Application Load Balancer (ALB)** | Multi-AZ HTTP entry point (`ap-southeast-2a`, `ap-southeast-2b`) with `/api/health` checks |
+| **Application & UI** | **Amazon ECS Fargate + FastAPI + Docker** | Multi-stage, non-root Python FastAPI container serving the storefront UI and REST API |
+| **Database & Secrets** | **Amazon RDS PostgreSQL 16 + SSM Parameter Store** | Isolated private DB subnets (`5432` open only to ECS SG); `DATABASE_URL` injected via `SecureString` |
+| **Private Media** | **Amazon S3 (Block Public Access ON)** | Studio product PNGs served via **15-minute S3 Pre-Signed URLs** signed by the ECS Task IAM Role |
+| **CI/CD & State** | **GitHub Actions OIDC + Amazon ECR + S3 Backend** | Keyless `sts:AssumeRoleWithWebIdentity` deployments with native S3 state locking (`use_lockfile = true`) |
+
+---
+
+## Key Engineering & Security Highlights
+
+1. **Zero Long-Lived AWS Keys in GitHub:** GitHub Actions authenticates using **OpenID Connect (OIDC)** (`aws-actions/configure-aws-credentials@v6`) with a regional STS endpoint (`https://sts.ap-southeast-2.amazonaws.com`) and an IAM trust policy scoped to this repository's immutable subject claim.
+2. **Private S3 + Pre-Signed URLs:** Product media stays in a strictly private S3 bucket (`Block Public Access` enabled, AES-256 encryption). FastAPI uses a least-privilege ECS Task Role (`s3:GetObject` on `images/*`) to generate short-lived 15-minute Pre-Signed URLs on demand.
+3. **Security Group Chaining (Defense-in-Depth):**
+   - `ALB SG` (`80/tcp` from `0.0.0.0/0`) -> `ECS SG` (`8000/tcp` from `ALB SG` only) -> `RDS SG` (`5432/tcp` from `ECS SG` only).
+4. **Live Transactional Pricing & Stock:** Product prices, stock counts, and orders live in RDS PostgreSQL—avoiding stale edge caches on transactional endpoints.
+5. **Cost-Controlled Infrastructure:** Single-NAT-free public ECS + private RDS subnet layout, `db.t4g.micro`, 1-day CloudWatch log retention, and a dedicated 1-click **Destroy** workflow to return to `$0/hr` immediately after testing.
+
+---
+
+## CI/CD Workflows (`.github/workflows/`)
+
+- **`ci.yml` (`CI - Validate Code, Docker & Terraform`):** Runs on every push/PR to `main`; checks Python syntax, Terraform formatting/validation, and Docker image build.
+- **`deploy.yml` (`Deploy CloudKart to AWS (OIDC)`):** Triggers on pushes to app/infra paths (`backend/`, `frontend/`, `images/`, `terraform/`, `Dockerfile`, `requirements.txt`) or manual `workflow_dispatch`. Builds and pushes the Docker image to ECR, applies Terraform, syncs S3 assets, and outputs the live `cloudkart_url`.
+- **`destroy.yml` (`Destroy CloudKart Stack (Cost Control)`):** Manual-only (`workflow_dispatch`) teardown that removes compute, database, load balancer, ECR, S3 media, and VPC resources while keeping the OIDC role and Terraform state bucket intact.
+
+---
+
+## Local Development ($0 AWS Cost)
+
+Run CloudKart locally using SQLite and local `images/*.png` files (auto-detected when `DATABASE_URL` and `S3_BUCKET_NAME` are unset):
 
 ```bash
+python -m venv .venv
+# Windows PowerShell: .venv\Scripts\Activate.ps1
+# macOS/Linux: source .venv/bin/activate
+
 pip install -r requirements.txt
 uvicorn backend.main:app --reload --port 8000
 ```
-Open **http://127.0.0.1:8000** in your browser. Locally, CloudKart automatically uses SQLite and local images so you can verify every button before touching AWS.
+
+Open **http://127.0.0.1:8000** in your browser.
 
 ---
 
-## Step 2: Deploy to AWS from VS Code (Terraform + 3 Docker Commands)
+## Repository Structure
 
-### Prerequisites
-- AWS CLI configured (`aws configure`)
-- Terraform >= 1.5 installed
-- Docker Desktop running
-
-### 2A. Create the ECR Repository First
-```bash
-cd terraform
-terraform init
-terraform apply -target=aws_ecr_repository.app -var="db_password=ChangeMeStrong123!"
+```text
+├── .github/workflows/   # Keyless OIDC CI, Deploy, and Cost-Control Destroy pipelines
+├── backend/             # FastAPI app, SQLAlchemy/PostgreSQL layer, S3 Pre-Signed URL helper
+├── frontend/            # Amazon-style storefront, product detail, orders view, live AZ status bar
+├── images/              # Studio product PNGs synced to private S3
+├── docs/                # Architecture diagram
+├── terraform/           # VPC, ALB, ECS Fargate, RDS PostgreSQL, S3, ECR, IAM, OIDC, S3 backend
+├── Dockerfile           # Multi-stage, non-root container build
+└── requirements.txt
 ```
-Copy the `ecr_repository_url` from the output (e.g., `123456789012.dkr.ecr.ap-south-1.amazonaws.com/cloudkart-app`).
-
-### 2B. Build & Push Your Docker Image to ECR (3 Commands)
-From the project root (`cloudkart/`):
-```bash
-# 1. Log Docker into ECR
-aws ecr get-login-password --region ap-south-1 | docker login --username AWS --password-stdin <ACCOUNT_ID>.dkr.ecr.ap-south-1.amazonaws.com
-
-# 2. Build image (use --platform linux/amd64 if on Apple Silicon Mac)
-docker build --platform linux/amd64 -t cloudkart-app .
-
-# 3. Tag & push to ECR
-docker tag cloudkart-app:latest <ECR_REPOSITORY_URL>:latest
-docker push <ECR_REPOSITORY_URL>:latest
-```
-
-### 2C. Deploy the Full 3-Tier Stack
-```bash
-cd terraform
-terraform apply -var="db_password=ChangeMeStrong123!"
-```
-Wait ~4–5 minutes for RDS and ECS tasks to pass `/api/health`, then open the printed **`cloudkart_url`** in your browser! Refresh the page to watch the **Live AWS Status** bar alternate between Availability Zones (`ap-south-1a` and `ap-south-1b`).
 
 ---
 
-## Step 3: Tear Down Immediately After Testing (Cost Control)
+## Author
 
-```bash
-cd terraform
-terraform destroy -var="db_password=ChangeMeStrong123!"
-```
-All cleanup flags (`force_destroy = true` on S3, `force_delete = true` on ECR, `skip_final_snapshot = true` on RDS, 1-day CloudWatch retention) are pre-configured so nothing lingers. Do a quick 30-second check in **EC2 -> Load Balancers**, **RDS -> Databases**, and **ECS -> Clusters** to confirm everything is deleted.
-
----
-
-## Architecture Decisions & Interview Talking Points
-1. **Why Private S3 + Pre-Signed URLs instead of Public S3?** Keeps `Block Public Access` enabled at all times; FastAPI's least-privilege IAM Task Role (`s3:GetObject` only on `images/*`) signs temporary 15-minute URLs so browsers fetch media directly from S3 without exposing the bucket.
-2. **Why not cache product prices at the edge?** Live prices and stock counts change on every purchase; serving `/api/*` directly from RDS via ALB + ECS ensures zero stale pricing data.
-3. **Why Security Group chaining?** ALB SG -> ECS SG (port 8000 only) -> RDS SG (port 5432 only) enforces defense-in-depth even when running ECS in public subnets to avoid NAT Gateway hourly charges during development.
-4. **Why SSM Parameter Store?** Injects `DATABASE_URL` securely at container startup with zero hardcoded secrets in Git or Docker images, while avoiding Secrets Manager per-secret monthly charges in dev.
+**Dhivakar M** — AWS Certified Solutions Architect – Associate (`SAA-C03`)
