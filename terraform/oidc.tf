@@ -1,7 +1,7 @@
 variable "github_repo" {
   description = "GitHub repository in owner/repo format allowed to assume the deploy role"
   type        = string
-  default     = "dhivakar-cloud-tech/three-tier-web-architecture"
+  default     = "dhivakar-cloud-tech@364700578/three-tier-web-architecture@1483090055"
 }
 
 resource "aws_iam_openid_connect_provider" "github" {
